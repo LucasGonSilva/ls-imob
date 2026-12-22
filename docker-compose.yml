@@ -1,0 +1,109 @@
+name: sidney-imoveis
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    container_name: sidney-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html
+    environment:
+      TZ: America/Sao_Paulo
+      APP_NAME: ${APP_NAME:-Sidney Santos Imóveis}
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-sidney_imoveis}
+      DB_USERNAME: ${DB_USERNAME:-sidney}
+      DB_PASSWORD: ${DB_PASSWORD:-sidney_dev}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - sidney
+
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: sidney-nginx
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    volumes:
+      - .:/var/www/html:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+    networks:
+      - sidney
+
+  mysql:
+    image: mysql:8.4
+    container_name: sidney-mysql
+    restart: unless-stopped
+    ports:
+      - "${FORWARD_DB_PORT:-3306}:3306"
+    environment:
+      TZ: America/Sao_Paulo
+      MYSQL_DATABASE: ${DB_DATABASE:-sidney_imoveis}
+      MYSQL_USER: ${DB_USERNAME:-sidney}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-sidney_dev}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-sidney_root_dev}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/conf.d:/etc/mysql/conf.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - sidney
+
+  node:
+    image: node:24-alpine
+    container_name: sidney-node
+    profiles: ["vite"]
+    working_dir: /var/www/html
+    user: "${UID:-1000}:${GID:-1000}"
+    command: ["npm", "run", "dev"]
+    ports:
+      - "${VITE_PORT:-5173}:5173"
+    volumes:
+      - .:/var/www/html
+    environment:
+      TZ: America/Sao_Paulo
+      HOME: /tmp
+      npm_config_cache: /tmp/npm-cache
+      VITE_PORT: ${VITE_PORT:-5173}
+    networks:
+      - sidney
+
+networks:
+  sidney:
+    driver: bridge
+
+volumes:
+  mysql_data:
